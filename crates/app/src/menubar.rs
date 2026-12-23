@@ -38,6 +38,8 @@ const T_MENU_SWITCH: usize = 6;
 const T_AUTOHIDE: usize = 16;
 const AUTOHIDE_POLL_MS: u32 = 100;
 const AUTOHIDE_GRACE_TICKS: u32 = 4;
+/// Matches the padding of the island's reveal strip around its pill.
+const ISLAND_STRIP_PAD: f32 = 60.0;
 const BAR_W: i32 = 600;
 const APP_W: i32 = 800;
 
@@ -715,7 +717,12 @@ impl Bar {
             let _ = GetCursorPos(&mut pt);
         }
         let menu_open = self.open.is_some() || self.tray_context.is_some();
-        if wants_bar(self.peek, (pt.x, pt.y), self.popup.rect, menu_open) {
+        // Leave the island's reveal strip to the island: covering it would
+        // keep the strip from ever seeing the pointer.
+        let pad = (ISLAND_STRIP_PAD * self.dpi) as i32;
+        let island = services::notch()
+            .map(|(l, r, _)| (self.popup.rect.0 + l - pad, self.popup.rect.0 + r + pad));
+        if wants_bar(self.peek, (pt.x, pt.y), self.popup.rect, menu_open, island) {
             self.outside_ticks = 0;
             if !self.peek {
                 self.set_peek(true);
@@ -2376,12 +2383,14 @@ fn outside_bar((x, y, w, h): (i32, i32, i32, i32), point: LPARAM) -> bool {
 
 /// Whether an auto-hiding bar should be on screen: a hidden bar is summoned by
 /// the pointer touching its top edge, a shown bar stays while the pointer is
-/// over it or one of its menus is open.
+/// over it or one of its menus is open. The top edge inside `island` (an x
+/// range) belongs to the Dynamic Island and does not summon the bar.
 fn wants_bar(
     shown: bool,
     (px, py): (i32, i32),
     (x, y, w, h): (i32, i32, i32, i32),
     menu_open: bool,
+    island: Option<(i32, i32)>,
 ) -> bool {
     if menu_open {
         return true;
@@ -2392,7 +2401,7 @@ fn wants_bar(
     if shown {
         (y..y + h).contains(&py)
     } else {
-        py == y
+        py == y && !island.is_some_and(|(l, r)| (l..r).contains(&px))
     }
 }
 
@@ -2403,17 +2412,26 @@ mod tests {
     #[test]
     fn autohide_bar_appears_only_at_the_top_edge() {
         let bar = (0, 0, 1920, 30);
-        assert!(wants_bar(false, (500, 0), bar, false));
-        assert!(!wants_bar(false, (500, 10), bar, false));
-        assert!(!wants_bar(false, (-500, 0), bar, false));
+        assert!(wants_bar(false, (500, 0), bar, false, None));
+        assert!(!wants_bar(false, (500, 10), bar, false, None));
+        assert!(!wants_bar(false, (-500, 0), bar, false, None));
+    }
+
+    #[test]
+    fn autohide_bar_leaves_the_island_strip_alone() {
+        let bar = (0, 0, 1920, 30);
+        let island = Some((748, 1172));
+        assert!(!wants_bar(false, (960, 0), bar, false, island));
+        assert!(wants_bar(false, (500, 0), bar, false, island));
+        assert!(wants_bar(true, (960, 10), bar, false, island));
     }
 
     #[test]
     fn autohide_bar_stays_while_hovered_or_a_menu_is_open() {
         let bar = (0, 0, 1920, 30);
-        assert!(wants_bar(true, (500, 29), bar, false));
-        assert!(!wants_bar(true, (500, 30), bar, false));
-        assert!(wants_bar(true, (500, 600), bar, true));
+        assert!(wants_bar(true, (500, 29), bar, false, None));
+        assert!(!wants_bar(true, (500, 30), bar, false, None));
+        assert!(wants_bar(true, (500, 600), bar, true, None));
     }
 
     #[test]
