@@ -320,6 +320,7 @@ pub struct Settings {
     pub menubar_desktop: bool,
     pub menubar_tray: bool,
     pub menubar_autohide: bool,
+    pub notch_autohide: bool,
     pub hot: [HotAction; 4],
     pub stage: bool,
     pub switcher: bool,
@@ -405,6 +406,7 @@ impl Default for Settings {
             menubar_desktop: false,
             menubar_tray: false,
             menubar_autohide: false,
+            notch_autohide: false,
             hot: [HotAction::None; 4],
             stage: false,
             switcher: true,
@@ -810,6 +812,11 @@ impl Settings {
                         s.menubar_autohide = b;
                     }
                 }
+                "notch_autohide" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.notch_autohide = b;
+                    }
+                }
                 "menubar_material" => {
                     if let Some(b) = parse_bool(v) {
                         s.menubar_material = b;
@@ -984,7 +991,21 @@ impl Settings {
             self.quick_power_actions
         ));
         text.push_str(&format!("menubar_autohide={}\n", self.menubar_autohide));
+        text.push_str(&format!("notch_autohide={}\n", self.notch_autohide));
         text
+    }
+
+    /// Visibility mode of the Dynamic Island; auto-hide shows it only on demand.
+    pub fn notch_mode(&self) -> Mode {
+        if self.notch_autohide {
+            Mode::OnDemand
+        } else {
+            self.notch.mode()
+        }
+    }
+
+    pub fn notch_reserves(&self) -> bool {
+        !self.notch_autohide && self.notch.reserves()
     }
 }
 
@@ -1276,9 +1297,26 @@ menubar_style=glass
             stage: true,
             switcher: false,
             menubar_autohide: true,
+            notch_autohide: true,
             ..Default::default()
         };
         assert_eq!(Settings::parse(&s.serialize()), s);
+    }
+
+    #[test]
+    fn notch_autohide_overrides_behavior() {
+        let fixed = Settings {
+            notch: Behavior::Fixed,
+            ..Default::default()
+        };
+        assert_eq!(fixed.notch_mode(), Mode::Always);
+        assert!(fixed.notch_reserves());
+        let auto = Settings {
+            notch_autohide: true,
+            ..fixed
+        };
+        assert_eq!(auto.notch_mode(), Mode::OnDemand);
+        assert!(!auto.notch_reserves());
     }
 
     #[test]

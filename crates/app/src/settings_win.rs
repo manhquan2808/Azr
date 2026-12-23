@@ -186,6 +186,7 @@ enum Action {
     DockOn,
     MenuBarOn,
     MenuBarAutoHide,
+    NotchAutoHide,
     Clock24,
     DesktopButton,
     TrayButton,
@@ -2019,6 +2020,11 @@ impl Win {
                             if s.notch_island { 1 } else { 0 },
                         ),
                         RowDef::Segments(prefs::tr("Behavior"), behaviors(false), beh_idx(s.notch)),
+                        RowDef::Toggle(
+                            prefs::tr("Auto-hide the floating panel"),
+                            s.notch_autohide,
+                            Action::NotchAutoHide,
+                        ),
                         RowDef::Slider(prefs::tr("Corner roundness"), s.notch_round, 3),
                         RowDef::Toggle(
                             prefs::tr("Open when the cursor is on the floating panel"),
@@ -3625,6 +3631,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
                 Some(Action::MenuBarAutoHide) => {
                     prefs::update(|s| s.menubar_autohide = !s.menubar_autohide)
+                }
+                Some(Action::NotchAutoHide) => {
+                    prefs::update(|s| s.notch_autohide = !s.notch_autohide)
                 }
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),
                 Some(Action::HotAction(i, action)) => prefs::update(|s| s.hot[i] = action),

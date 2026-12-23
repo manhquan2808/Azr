@@ -224,8 +224,8 @@ fn main() {
             &host,
             notch::Options {
                 glass: args.glass,
-                mode: args.island_mode.unwrap_or(pref.notch.mode()),
-                reserve: args.island_mode.is_none() && pref.notch.reserves(),
+                mode: args.island_mode.unwrap_or(pref.notch_mode()),
+                reserve: args.island_mode.is_none() && pref.notch_reserves(),
             },
         ) {
             log::line("notch", &format!("gagal dibuat: {e}"));

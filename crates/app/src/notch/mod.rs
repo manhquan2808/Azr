@@ -2007,8 +2007,8 @@ impl Notch {
         }
         self.off = !s.notch_enabled;
         let (vis, reserve) = (
-            s.notch.mode(),
-            s.notch.reserves() && s.notch_enabled && !s.menubar,
+            s.notch_mode(),
+            s.notch_reserves() && s.notch_enabled && !s.menubar,
         );
         if vis != self.vis {
             self.vis = vis;
