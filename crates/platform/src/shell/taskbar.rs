@@ -301,9 +301,6 @@ pub fn hide(marker_path: &Path, guard_exe: &Path) -> Result<(), String> {
     });
     abm_set_state(p, ABS_AUTOHIDE);
     park(p);
-    for s in secondaries() {
-        park(s);
-    }
     HIDDEN.store(true, Ordering::Relaxed);
     install_enforcer();
     crate::log::line("taskbar", "hidden");
@@ -335,9 +332,6 @@ pub fn reassert() {
         abm_set_state(p, ABS_AUTOHIDE);
         park(p);
     }
-    for s in secondaries() {
-        park(s);
-    }
     install_enforcer();
 }
 
@@ -354,7 +348,7 @@ unsafe extern "system" fn enforcer(
         return;
     }
     let c = class_of(hwnd);
-    if (c == PRIMARY_CLASS || c == SECONDARY_CLASS) && !is_parked(hwnd) {
+    if c == PRIMARY_CLASS && !is_parked(hwnd) {
         park(hwnd);
     }
 }
