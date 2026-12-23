@@ -28,6 +28,8 @@ pub fn request_quit() {
 }
 const TIMER_EXIT: usize = 1;
 const TIMER_FULLSCREEN: usize = 2;
+const TIMER_WORKAREA: usize = 3;
+const WORKAREA_CHECK_MS: u32 = 500;
 
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -62,6 +64,7 @@ pub fn create() -> windows::core::Result<HWND> {
         )?;
         MAIN_WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         SetTimer(Some(hwnd), TIMER_FULLSCREEN, 120, None);
+        SetTimer(Some(hwnd), TIMER_WORKAREA, WORKAREA_CHECK_MS, None);
         Ok(hwnd)
     }
 }
@@ -227,6 +230,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_TIMER if wp.0 == TIMER_FULLSCREEN => {
             crate::fullscreen::poll();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_WORKAREA => {
+            taskbar::reclaim_work_area();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_EXIT => {

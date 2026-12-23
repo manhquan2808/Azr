@@ -10,8 +10,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetClassNameW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, SetWindowPos, ShowWindow, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINEVENT_OUTOFCONTEXT,
+    IsWindowVisible, SetWindowPos, ShowWindow, SystemParametersInfoW, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_SHOW, SPIF_SENDCHANGE, SPI_GETWORKAREA, SPI_SETWORKAREA, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WINEVENT_OUTOFCONTEXT,
 };
 
 const PRIMARY_CLASS: &str = "Shell_TrayWnd";
@@ -97,6 +99,192 @@ pub fn visible_bottom_inset(screen: RECT) -> i32 {
         .map(|bar| bottom_overlap(screen, bar))
         .max()
         .unwrap_or(0)
+}
+
+// Explorer keeps reserving the hidden taskbar's strip while auto-hide is off
+// (auto-hide is global, so turning it on would also collapse secondary
+// taskbars). Returns the work area with that strip handed back, or None when
+// the strip is not currently reserved.
+fn reclaimed(work: RECT, bar: Rect) -> Option<RECT> {
+    let (w, h) = (bar.right - bar.left, bar.bottom - bar.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut next = work;
+    if w >= h {
+        if bar.right <= work.left || bar.left >= work.right {
+            return None;
+        }
+        if bar.top + bar.bottom > work.top + work.bottom {
+            if work.bottom > bar.top {
+                return None;
+            }
+            next.bottom += h;
+        } else {
+            if work.top < bar.bottom {
+                return None;
+            }
+            next.top -= h;
+        }
+    } else {
+        if bar.bottom <= work.top || bar.top >= work.bottom {
+            return None;
+        }
+        if bar.left + bar.right > work.left + work.right {
+            if work.right > bar.left {
+                return None;
+            }
+            next.right += w;
+        } else {
+            if work.left < bar.right {
+                return None;
+            }
+            next.left -= w;
+        }
+    }
+    Some(next)
+}
+
+fn get_work_area() -> Option<RECT> {
+    let mut work = RECT::default();
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut work as *mut RECT as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
+    }
+    Some(work)
+}
+
+fn set_work_area(mut work: RECT, flags: SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS) {
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            Some(&mut work as *mut RECT as *mut _),
+            flags,
+        );
+    }
+}
+
+/// Re-applies the reclaimed primary work area after Explorer recomputes it.
+/// The change is applied without broadcasting: a broadcast makes Explorer
+/// recompute the area and reserve the hidden strip again.
+pub fn reclaim_work_area() {
+    if !is_hidden() {
+        return;
+    }
+    let live = primary().and_then(rect_of).filter(|r| r.is_placed());
+    let saved = lock(&ACTIVE).as_ref().and_then(|a| a.marker.primary);
+    let (Some(bar), Some(work)) = (live.or(saved), get_work_area()) else {
+        return;
+    };
+    if let Some(next) = reclaimed(work, bar) {
+        set_work_area(next, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        crate::log::line(
+            "taskbar",
+            &format!("work area reclaimed {work:?} → {next:?}"),
+        );
+    }
+}
+
+// Broadcasting a work-area change makes Explorer recompute it from the real
+// taskbar and app bars, undoing any reclaimed strip.
+fn recompute_work_area() {
+    if let Some(work) = get_work_area() {
+        set_work_area(work, SPIF_SENDCHANGE);
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::*;
+
+    fn rc(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn hands_back_a_reserved_bottom_strip() {
+        let bar = Rect {
+            left: 0,
+            top: 1032,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(
+            reclaimed(rc(0, 0, 1920, 1032), bar),
+            Some(rc(0, 0, 1920, 1080))
+        );
+        assert_eq!(
+            reclaimed(rc(0, 30, 1920, 960), bar),
+            Some(rc(0, 30, 1920, 1008))
+        );
+    }
+
+    #[test]
+    fn leaves_an_already_reclaimed_area_alone() {
+        let bar = Rect {
+            left: 0,
+            top: 1032,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(reclaimed(rc(0, 0, 1920, 1080), bar), None);
+    }
+
+    #[test]
+    fn handles_top_and_side_taskbars() {
+        let top = Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 48,
+        };
+        assert_eq!(
+            reclaimed(rc(0, 48, 1920, 1080), top),
+            Some(rc(0, 0, 1920, 1080))
+        );
+        let left = Rect {
+            left: 0,
+            top: 0,
+            right: 60,
+            bottom: 1080,
+        };
+        assert_eq!(
+            reclaimed(rc(60, 0, 1920, 1080), left),
+            Some(rc(0, 0, 1920, 1080))
+        );
+        let right = Rect {
+            left: 1860,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(
+            reclaimed(rc(0, 0, 1860, 1080), right),
+            Some(rc(0, 0, 1920, 1080))
+        );
+    }
+
+    #[test]
+    fn ignores_a_bar_off_the_work_area() {
+        let bar = Rect {
+            left: -1920,
+            top: 1032,
+            right: 0,
+            bottom: 1080,
+        };
+        assert_eq!(reclaimed(rc(0, 0, 1920, 1032), bar), None);
+    }
 }
 
 #[cfg(test)]
@@ -237,6 +425,7 @@ pub fn restore_marker(m: &Marker) -> bool {
         let id = s.0 as isize;
         ok &= restore_window(s, m.secondary_rect(id), !m.hidden_secondaries.contains(&id));
     }
+    recompute_work_area();
     ok
 }
 
@@ -299,10 +488,13 @@ pub fn hide(marker_path: &Path, guard_exe: &Path) -> Result<(), String> {
         marker: m,
         path: marker_path.to_path_buf(),
     });
-    abm_set_state(p, ABS_AUTOHIDE);
+    // Auto-hide is shared by every taskbar, so keep it off and reclaim the
+    // primary strip instead; secondary taskbars then stay fully visible.
+    abm_set_state(p, ABS_ALWAYSONTOP);
     park(p);
     HIDDEN.store(true, Ordering::Relaxed);
     install_enforcer();
+    reclaim_work_area();
     crate::log::line("taskbar", "hidden");
     Ok(())
 }
@@ -329,10 +521,11 @@ pub fn reassert() {
         return;
     }
     if let Some(p) = primary() {
-        abm_set_state(p, ABS_AUTOHIDE);
+        abm_set_state(p, ABS_ALWAYSONTOP);
         park(p);
     }
     install_enforcer();
+    reclaim_work_area();
 }
 
 unsafe extern "system" fn enforcer(
