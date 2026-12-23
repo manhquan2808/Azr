@@ -319,6 +319,7 @@ pub struct Settings {
     pub menubar_style: BarStyle,
     pub menubar_desktop: bool,
     pub menubar_tray: bool,
+    pub menubar_autohide: bool,
     pub hot: [HotAction; 4],
     pub stage: bool,
     pub switcher: bool,
@@ -403,6 +404,7 @@ impl Default for Settings {
             menubar_style: BarStyle::Dark,
             menubar_desktop: false,
             menubar_tray: false,
+            menubar_autohide: false,
             hot: [HotAction::None; 4],
             stage: false,
             switcher: true,
@@ -803,6 +805,11 @@ impl Settings {
                         s.menubar_tray = b;
                     }
                 }
+                "menubar_autohide" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.menubar_autohide = b;
+                    }
+                }
                 "menubar_material" => {
                     if let Some(b) = parse_bool(v) {
                         s.menubar_material = b;
@@ -976,6 +983,7 @@ impl Settings {
             "quick_power_actions={}\n",
             self.quick_power_actions
         ));
+        text.push_str(&format!("menubar_autohide={}\n", self.menubar_autohide));
         text
     }
 }
@@ -1267,9 +1275,16 @@ menubar_style=glass
             ],
             stage: true,
             switcher: false,
+            menubar_autohide: true,
             ..Default::default()
         };
         assert_eq!(Settings::parse(&s.serialize()), s);
+    }
+
+    #[test]
+    fn menubar_autohide_defaults_off() {
+        assert!(!Settings::default().menubar_autohide);
+        assert!(Settings::parse("menubar_autohide=true").menubar_autohide);
     }
 
     #[test]

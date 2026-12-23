@@ -35,6 +35,9 @@ const T_FS: usize = 4;
 const T_SIG: usize = 5;
 const T_INPUT: usize = 7;
 const T_MENU_SWITCH: usize = 6;
+const T_AUTOHIDE: usize = 16;
+const AUTOHIDE_POLL_MS: u32 = 100;
+const AUTOHIDE_GRACE_TICKS: u32 = 4;
 const BAR_W: i32 = 600;
 const APP_W: i32 = 800;
 
@@ -96,6 +99,9 @@ struct Bar {
     native: Vec<azr_platform::menus::Top>,
     native_hwnd: isize,
     fullscreen: bool,
+    /// Shown by the pointer while auto-hide is on.
+    peek: bool,
+    outside_ticks: u32,
     tray_list: Vec<azr_platform::tray::TrayApp>,
     tray_icons: HashMap<String, Option<Bitmap>>,
     tray_context: Option<usize>,
@@ -301,6 +307,7 @@ fn apply_prefs() {
         }
         with_bar(|b| {
             b.check_fullscreen();
+            b.sync_autohide();
             b.apply_look();
             b.relayout();
             b.render();
@@ -350,9 +357,12 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
     let gfx = Gfx::shared(comp)?;
     let mut menu = Menu::new(comp, popup.hwnd, dpi, screen, tier)?;
     menu.set_work_area(display.bounds);
-    popup.show();
-    shell::appbar::reserve_top(popup.hwnd, screen.0, h);
+    if !prefs::get().menubar_autohide {
+        popup.show();
+        shell::appbar::reserve_top(popup.hwnd, screen.0, h);
+    }
     unsafe {
+        SetTimer(Some(popup.hwnd), T_AUTOHIDE, AUTOHIDE_POLL_MS, None);
         SetTimer(
             Some(popup.hwnd),
             T_CLOCK,
@@ -430,6 +440,8 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         native: vec![],
         native_hwnd: 0,
         fullscreen: false,
+        peek: false,
+        outside_ticks: 0,
         tray_list: vec![],
         tray_icons: HashMap::new(),
         tray_context: None,
@@ -656,12 +668,77 @@ impl Bar {
             if full {
                 self.close_menu();
                 self.popup.hide();
-            } else {
+            } else if self.wants_visible() {
                 self.relayout();
                 self.render();
                 self.popup.show();
                 crate::topmost::request_raise();
             }
+        }
+    }
+
+    fn wants_visible(&self) -> bool {
+        !prefs::get().menubar_autohide || self.peek
+    }
+
+    fn sync_reservation(&self) {
+        if prefs::get().menubar_autohide {
+            shell::appbar::release_top();
+        } else {
+            shell::appbar::reserve_top(self.popup.hwnd, self.screen.0, self.h);
+        }
+    }
+
+    /// Applies a change of the auto-hide preference.
+    fn sync_autohide(&mut self) {
+        self.sync_reservation();
+        if self.fullscreen {
+            return;
+        }
+        if self.wants_visible() {
+            if !self.popup.is_visible() {
+                self.popup.show();
+                crate::topmost::request_raise();
+            }
+        } else if self.popup.is_visible() {
+            self.close_menu();
+            self.popup.hide();
+        }
+    }
+
+    fn autohide_tick(&mut self) {
+        if !prefs::get().menubar_autohide || self.fullscreen {
+            return;
+        }
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        let menu_open = self.open.is_some() || self.tray_context.is_some();
+        if wants_bar(self.peek, (pt.x, pt.y), self.popup.rect, menu_open) {
+            self.outside_ticks = 0;
+            if !self.peek {
+                self.set_peek(true);
+            }
+        } else if self.peek {
+            self.outside_ticks += 1;
+            if self.outside_ticks >= AUTOHIDE_GRACE_TICKS {
+                self.set_peek(false);
+            }
+        }
+    }
+
+    fn set_peek(&mut self, on: bool) {
+        self.peek = on;
+        self.outside_ticks = 0;
+        if on {
+            self.relayout();
+            self.render();
+            self.popup.show();
+            crate::topmost::request_raise();
+        } else {
+            self.close_menu();
+            self.popup.hide();
         }
     }
 
@@ -829,7 +906,7 @@ impl Bar {
                     .set_rect(self.popup.rect.0, self.popup.rect.1, self.screen.0, self.h);
             let _ = self.popup.panel.set_radius(0.0);
             self.apply_bg();
-            shell::appbar::reserve_top(self.popup.hwnd, self.screen.0, self.h);
+            self.sync_reservation();
         }
     }
 
@@ -2297,9 +2374,47 @@ fn outside_bar((x, y, w, h): (i32, i32, i32, i32), point: LPARAM) -> bool {
     !(x..x + w).contains(&(px as i32)) || !(y..y + h).contains(&(py as i32))
 }
 
+/// Whether an auto-hiding bar should be on screen: a hidden bar is summoned by
+/// the pointer touching its top edge, a shown bar stays while the pointer is
+/// over it or one of its menus is open.
+fn wants_bar(
+    shown: bool,
+    (px, py): (i32, i32),
+    (x, y, w, h): (i32, i32, i32, i32),
+    menu_open: bool,
+) -> bool {
+    if menu_open {
+        return true;
+    }
+    if !(x..x + w).contains(&px) {
+        return false;
+    }
+    if shown {
+        (y..y + h).contains(&py)
+    } else {
+        py == y
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autohide_bar_appears_only_at_the_top_edge() {
+        let bar = (0, 0, 1920, 30);
+        assert!(wants_bar(false, (500, 0), bar, false));
+        assert!(!wants_bar(false, (500, 10), bar, false));
+        assert!(!wants_bar(false, (-500, 0), bar, false));
+    }
+
+    #[test]
+    fn autohide_bar_stays_while_hovered_or_a_menu_is_open() {
+        let bar = (0, 0, 1920, 30);
+        assert!(wants_bar(true, (500, 29), bar, false));
+        assert!(!wants_bar(true, (500, 30), bar, false));
+        assert!(wants_bar(true, (500, 600), bar, true));
+    }
 
     #[test]
     fn battery_color_respects_the_charging_boundary_and_energy_saver() {
@@ -2425,6 +2540,10 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
             with_bar(|b| b.close_menu());
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_AUTOHIDE => {
+            with_bar(|b| b.autohide_tick());
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_MENU_SWITCH => {

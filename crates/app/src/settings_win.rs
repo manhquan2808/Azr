@@ -185,6 +185,7 @@ enum Action {
     Refraction,
     DockOn,
     MenuBarOn,
+    MenuBarAutoHide,
     Clock24,
     DesktopButton,
     TrayButton,
@@ -2118,6 +2119,11 @@ impl Win {
                                 s.menubar,
                                 Action::MenuBarOn,
                             ),
+                            RowDef::Toggle(
+                                prefs::tr("Auto-hide the menu bar"),
+                                s.menubar_autohide,
+                                Action::MenuBarAutoHide,
+                            ),
                             RowDef::Segments(
                                 prefs::tr("menu bar background"),
                                 vec![
@@ -3617,6 +3623,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     prefs::update(|s| s.notch_hover_open = !s.notch_hover_open)
                 }
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
+                Some(Action::MenuBarAutoHide) => {
+                    prefs::update(|s| s.menubar_autohide = !s.menubar_autohide)
+                }
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),
                 Some(Action::HotAction(i, action)) => prefs::update(|s| s.hot[i] = action),
                 Some(Action::StageOn) => prefs::update(|s| s.stage = !s.stage),

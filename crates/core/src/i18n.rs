@@ -274,6 +274,7 @@ const VI: &[(&str, &str)] = &[
         "Nền kính cho thanh menu",
     ),
     ("Enable menu bar", "Bật thanh menu"),
+    ("Auto-hide the menu bar", "Tự ẩn thanh menu"),
     ("24-hour clock", "Đồng hồ 24 giờ"),
     ("menu bar logo", "Logo thanh menu"),
     (
